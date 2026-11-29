@@ -152,8 +152,7 @@ const fmtOutcome = (c, v) => (c.ordago && Math.abs(v) === c.envite ? (v > 0 ? "g
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const h = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content; };
 // Partida rápida: sin bocadillos, sin animaciones y sin la revisión de cada jugada.
-const isQuick = () => Boolean(current?.quick || current?.obs?.mode === "rapida");
-const sleep = (ms) => new Promise((r) => setTimeout(r, isQuick() ? 30 : ms * (settings.reduce_motion ? 0.2 : settings.speed)));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms * (settings.reduce_motion ? 0.2 : settings.speed)));
 const announce = (msg) => { $live.textContent = msg; };
 function toast(msg) {
   const el = document.createElement("div"); el.className = "toast"; el.role = "status"; el.textContent = msg;
@@ -636,8 +635,7 @@ function voiceFor(seat) {
 function voiceOn() { return !(current?.quick || current?.obs?.mode === "rapida") && settings.voice && settings.sound && typeof speechSynthesis !== "undefined"; }
 // Habla y bocadillo van juntos: el bocadillo aparece cuando empieza la voz y se espera a que acabe.
 function speakWithBubble(text, seat, minMs = 900) {
-  // En la partida rápida no hablan los personajes (sí lo que escribe la persona en la mesa).
-  if (isQuick() && !current?.saying) return Promise.resolve();
+  // En la partida rápida no hay voz (voiceOn), pero sí bocadillos: se ve lo que dice cada uno.
   const show = () => { current.bubbles = { ...(current.bubbles || {}), [seat]: text }; renderGame(); };
   if (!voiceOn() || !text) { show(); return sleep(minMs); }
   return new Promise((resolve) => {
@@ -865,7 +863,7 @@ function renderGame(bubbles = current?.bubbles || {}) {
   const humanTeam = (t) => obs.seats.filter((s) => s.team === t).every((s) => s.kind === "human");
   const teamLabel = (t) => (t === myTeam ? "Tu pareja" : humanTeam(t) ? "Pareja rival" : "Pareja bots");
   // Conteo paso a paso antes de repartir la jugada siguiente
-  if (!isQuick() && obs.awaiting_deal && obs.round > 1 && (!current.review || current.review.round !== obs.round - 1)) {
+  if (obs.awaiting_deal && obs.round > 1 && (!current.review || current.review.round !== obs.round - 1)) {
     const r = buildReview(obs, obs.round - 1);
     current.review = r ? { ...r, step: 0, reasons: obs.round_reasons || [] } : { round: obs.round - 1, steps: [], step: 0, done: true };
     if (r) startReviewTimer();
@@ -1095,7 +1093,7 @@ async function send(action) {
   current.busy = true;
   try {
     const mine = myPhrase(action);
-    if (mine && !isQuick()) await speakWithBubble(mine, current.obs.seat, 500);
+    if (mine) await speakWithBubble(mine, current.obs.seat, 500);
     const obs = await api(`/api/games/${current.id}/action`, { method: "POST", body: { action }, token: current.token });
     await animateTo(obs);
   } catch (err) {
@@ -1122,7 +1120,7 @@ async function animateTo(obs) {
     current.bubbles = current.bubbles || {};
     for (const e of fresh) {
       const bubble = BUBBLE[e.kind];
-      if (SOUND_OF[e.kind] && !isQuick()) play(SOUND_OF[e.kind]);
+      if (SOUND_OF[e.kind]) play(SOUND_OF[e.kind]);
       const text = eventText(e, names);
       if (text) announce(text);
       if (e.kind === "LanceStarted" || e.kind === "DealerAssigned") current.bubbles = {};
@@ -1135,7 +1133,7 @@ async function animateTo(obs) {
         setStatus(`Se juega a ${LANCE[e.payload.lance]}`);
         renderGame();
         await sleep(700);
-      } else if (bubble && !isQuick() && e.round === prevRound && (e.actor !== obs.seat || declared)) {
+      } else if (bubble && e.round === prevRound && (e.actor !== obs.seat || declared)) {
         // Lo que dice cada jugador se queda en su bocadillo hasta el siguiente lance.
         const phrase = human && !declared ? myPhrase({ type: { BetPlaced: "bet", BetRaised: "raise", OrdagoDeclared: "ordago", BetAccepted: "accept", OrdagoAccepted: "accept", BetRejected: "reject", Passed: "pass", MusRequested: "mus", MusCut: "cut" }[e.kind] ?? "", amount: e.payload.amount }) || BUBBLE[e.kind] : talkAs(e, obs.seats[e.actor]);
         setStatus(text);
@@ -1147,7 +1145,7 @@ async function animateTo(obs) {
         await sleep(1500);
         // Un personaje que lleva la 31 lo celebra.
         const proud = obs.seats.find((s) => s.kind === "bot" && frase(s.avatar, "revela_31") && handPoints(e.payload.hands[String(s.seat)] || []) === 31);
-        if (proud && !isQuick()) await speakWithBubble(frase(proud.avatar, "revela_31", e.seq), proud.seat, 1200);
+        if (proud) await speakWithBubble(frase(proud.avatar, "revela_31", e.seq), proud.seat, 1200);
       } else if (e.kind === "LanceResolved" && e.payload.ordago) {
         // El órdago querido decide la partida (reglamento FEM): se explica en la mesa.
         const w = e.payload.winner_seat;
@@ -1243,7 +1241,7 @@ async function dealCards() {
 async function animateDeal(obs) {
   const table = document.querySelector(".table");
   const deck = document.querySelector(".deck");
-  if (!table || !deck || settings.reduce_motion || isQuick()) return;
+  if (!table || !deck || settings.reduce_motion) return;
   const me = obs.seat;
   const from = deck.getBoundingClientRect();
   const origin = table.getBoundingClientRect();
